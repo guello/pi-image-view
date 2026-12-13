@@ -5,6 +5,15 @@ All notable changes to `pi-image-view` are documented here. This project follows
 
 ## Unreleased
 
+## 0.5.0 — 2026-10-09
+
+- Target Pi 1.x; split cached model preparation (2000px maximum dimension) from optional 480px PNG terminal thumbnails. Screenshot tool results use the same model policy.
+- Prepare and persist model bytes before enabling display-only OSC 8 draft links; submission reuses those exact bytes. Keep existing sent-history links and legacy blobs readable.
+- Hide unsupported previews and all fallback labels, filenames, headers, and attachment counts. Respect Herdr detection and explicit graphics opt-outs.
+- Keep `/pi-image-view detail` as a compatibility alias for the new default policy.
+- Isolate draft identity and Pi editor-factory ownership; retain guarded private editing seams, atomic deletion/undo, cursor controls, and Zentui metadata.
+- Validation: 128 automated tests, strict TypeScript, and actual Pi 1.1.0 loading/resizing/editor-render probes pass. The user reported the local usage check passed before authorizing this release. Full platform/Zentui UI matrices and CI remain unverified.
+
 ## 0.4.0 — 2026-08-31
 
 Incremental gallery rendering and bounded preview refreshes for smoother multi-image paste.

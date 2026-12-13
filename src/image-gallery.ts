@@ -7,15 +7,19 @@ import {
 	getCellDimensions,
 } from "@earendil-works/pi-tui";
 
-function detectImageProtocol(): ImageProtocol | null {
+export function detectImageProtocol(): ImageProtocol | null {
 	const caps = getCapabilities();
 	if (caps.images) return caps.images;
+	// An explicit opt-out and Herdr must win over leaked outer-terminal hints.
+	if (process.env.TERM_PROGRAM?.toLowerCase() === "herdr" || /^(none|0)$/i.test(process.env.PI_IMAGE_PROTOCOL ?? "")) return null;
 	const inTmux = Boolean(process.env.TMUX) || (process.env.TERM?.toLowerCase() || "").startsWith("tmux");
 	if (!inTmux) return null;
 	const program = process.env.TERM_PROGRAM?.toLowerCase() || "";
 	if (process.env.KITTY_WINDOW_ID || program === "kitty" || program === "ghostty" || process.env.GHOSTTY_RESOURCES_DIR || program === "wezterm" || process.env.WEZTERM_PANE) return "kitty";
 	return null;
 }
+
+export function supportsInlinePreview(): boolean { return detectImageProtocol() === "kitty"; }
 
 export interface GalleryTheme {
 	accent: (s: string) => string;
@@ -104,7 +108,6 @@ type Resource = {
  */
 export class ImageGallery implements Component {
 	private images: GalleryImage[] = [];
-	private readonly theme: GalleryTheme;
 	private cachedLines?: string[];
 	private cachedWidth?: number;
 	private readonly resources = new Map<string, Resource>();
@@ -113,9 +116,7 @@ export class ImageGallery implements Component {
 	private terminalResidencyKnown = true;
 	private disposed = false;
 
-	constructor(theme: GalleryTheme) {
-		this.theme = theme;
-	}
+	constructor(_theme?: GalleryTheme) {}
 
 	setImages(images: readonly GalleryImage[]): void {
 		if (this.disposed) return;
@@ -155,11 +156,9 @@ export class ImageGallery implements Component {
 
 		const lines: string[] = [];
 		if (this.images.length === 0) return this.cache(lines, width, protocol);
-		lines.push(this.theme.accent(this.images.length === 1 ? " 📎 1 image attached" : ` 📎 ${this.images.length} images attached`));
 		const kitty = protocol === "kitty" && this.images.every((image) => image.mimeType === "image/png");
 		if (!kitty) {
 			this.releaseAll();
-			for (const image of this.images) lines.push(this.theme.muted(`  ${image.label}`));
 			return this.cache(lines, width, protocol);
 		}
 		if (this.renderedProtocol !== undefined && this.renderedProtocol !== protocol) this.releaseAll();
@@ -185,7 +184,6 @@ export class ImageGallery implements Component {
 		const thumbWidth = Math.min(THUMB_MAX_WIDTH, Math.floor((available - Math.max(0, this.images.length - 1) * GAP) / this.images.length));
 		if (thumbWidth < 4) {
 			this.releaseAll();
-			for (const image of this.images) lines.push(this.theme.muted(`  ${image.label}`));
 			return;
 		}
 
@@ -225,15 +223,5 @@ export class ImageGallery implements Component {
 			}
 			lines.push(line);
 		}
-		let labels = " ";
-		for (let index = 0; index < infos.length; index += 1) {
-			const columns = infos[index]!.columns;
-			let label = this.images[index]!.label;
-			if (label.length > columns) label = label.slice(0, Math.ceil((columns - 1) / 2)) + "…" + label.slice(-Math.floor((columns - 1) / 2));
-			const left = Math.floor(Math.max(0, columns - label.length) / 2);
-			labels += this.theme.dim(" ".repeat(left) + label + " ".repeat(Math.max(0, columns - label.length - left)));
-			if (index < infos.length - 1) labels += " ".repeat(GAP);
-		}
-		lines.push(labels);
 	}
 }

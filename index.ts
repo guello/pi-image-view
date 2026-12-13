@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { convertToPng, resizeImage } from "@earendil-works/pi-coding-agent";
+import { convertToPng, resizeImage, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getCapabilities, matchesKey } from "@earendil-works/pi-tui";
 import {
 	putImageBlob,
@@ -12,9 +12,9 @@ import {
 	type ImageResizer,
 } from "./src/image-content.ts";
 import { registerImagePreviewExtension } from "./src/extension-runtime.ts";
-import { resizeForDetail, resizeForPreview } from "./src/preview-resize.ts";
+import { resizeForModel, resizeForPreview } from "./src/preview-resize.ts";
 import { createAtomicMarkerEditor } from "./src/atomic-editor.ts";
-import { canReadDirectClipboard, readDirectClipboard } from "./src/clipboard.ts";
+import { readDirectClipboard } from "./src/clipboard.ts";
 
 // pi bundles the WASM image resizer and PNG converter and exposes them on its
 // package entry. The extension is loaded through jiti, which aliases the
@@ -23,8 +23,8 @@ import { canReadDirectClipboard, readDirectClipboard } from "./src/clipboard.ts"
 const buildPreviewThumbnail: ImageResizer = (image) =>
 	resizeForPreview(image, { resizeImage, convertToPng });
 
-const buildDetailImage: ImageResizer = (image) =>
-	resizeForDetail(image, { resizeImage });
+const buildModelImage: ImageResizer = (image) =>
+	resizeForModel(image, { resizeImage });
 
 const normalizeImageForMatching: ImageResizer = async (image) => {
 	try {
@@ -55,14 +55,16 @@ function resolvePersistedImage(reference: string): string | undefined {
 
 
 export function createImageView() {
-	return (pi: any): void => registerImagePreviewExtension(pi, {
+	return (pi: ExtensionAPI): void => registerImagePreviewExtension(pi, {
 		readImageContentFromPathAsync,
 		maybeResizeImage: buildPreviewThumbnail,
-		resizeDetailImage: buildDetailImage,
+		resizeModelImage: buildModelImage,
 		normalizeImageForMatching,
 		isImagePasteInput: (data) => matchesKey(data, "ctrl+v") || matchesKey(data, "alt+v"),
-		createAtomicEditor: (tui, theme, keys, attachImage, baseEditor) => createAtomicMarkerEditor(tui as any, theme as any, keys as any, { readClipboard: readDirectClipboard, attachImage }, baseEditor),
-		supportsAtomicEditor: canReadDirectClipboard,
+		createAtomicEditor: (tui, theme, keys, attachImage, baseEditor, draftReference) => createAtomicMarkerEditor(tui, theme, keys, {
+			readClipboard: readDirectClipboard, attachImage, draftReference,
+			supportsHyperlinks: () => getCapabilities().hyperlinks,
+		}, baseEditor),
 		storeImage: persistImage,
 		resolveImageReference: resolvePersistedImage,
 		loadImageContentFromPath: (filePath) => loadImageContentFromPath(filePath),

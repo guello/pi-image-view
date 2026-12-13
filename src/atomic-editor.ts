@@ -1,9 +1,10 @@
 import { CustomEditor, type KeybindingsManager } from "@earendil-works/pi-coding-agent";
-import type { EditorTheme, TUI } from "@earendil-works/pi-tui";
+import type { EditorComponent, EditorTheme, TUI } from "@earendil-works/pi-tui";
 import { debugLog } from "./debug.ts";
 import { markerSpanAt, segmentAtomicImageMarkers } from "./marker-spans.ts";
 import type { ClipboardPayload } from "./clipboard.ts";
 import type { ImageContent } from "./content.ts";
+import { renderDraftImageLinks } from "./draft-links.ts";
 
 interface EditorInternals {
 	state: { lines: string[]; cursorLine: number; cursorCol: number };
@@ -23,14 +24,18 @@ type AtomicEditorHost = EditorInternals & {
 	onSubmit?: (text: string) => void;
 	onChange?: (text: string) => void;
 	onPasteImage?: () => void;
+	render?(width: number): string[];
 };
 
 type AtomicEditorOptions = {
 	readClipboard: () => Promise<ClipboardPayload>;
 	attachImage: (image: ImageContent) => string;
+	draftReference?: (marker: string) => string | undefined;
+	supportsHyperlinks?: () => boolean;
 };
 
 const ATOMIC_EDITOR_INSTALLED = Symbol.for("pi-image-view.atomic-editor-installed");
+const DRAFT_LINK_OPTIONS = Symbol.for("pi-image-view.draft-link-options");
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 
@@ -45,7 +50,26 @@ export function enhanceAtomicMarkerEditor<T extends object>(
 	keys: KeybindingsManager,
 	options: AtomicEditorOptions,
 ): T {
-	const host = editor as T & AtomicEditorHost & { [ATOMIC_EDITOR_INSTALLED]?: true };
+	const host = editor as T & AtomicEditorHost & {
+		[ATOMIC_EDITOR_INSTALLED]?: true;
+		[DRAFT_LINK_OPTIONS]?: AtomicEditorOptions;
+	};
+	if (options.draftReference && typeof host.render === "function") {
+		const installed = host[DRAFT_LINK_OPTIONS];
+		host[DRAFT_LINK_OPTIONS] = options;
+		if (!installed) {
+			const originalRender = host.render.bind(host);
+			host.render = (width) => {
+				const lines = originalRender(width);
+				const current = host[DRAFT_LINK_OPTIONS];
+				if (!current?.supportsHyperlinks?.()) return lines;
+				return renderDraftImageLinks(lines, (marker) => {
+					if (!host.getText().includes(marker)) return undefined;
+					return current.draftReference?.(marker);
+				});
+			};
+		}
+	}
 	if (host[ATOMIC_EDITOR_INSTALLED]) return editor;
 	if (
 		typeof host.handleInput !== "function" ||
@@ -179,7 +203,7 @@ export function createAtomicMarkerEditor(
 	theme: EditorTheme,
 	keys: KeybindingsManager,
 	options: AtomicEditorOptions,
-	baseEditor?: object,
+	baseEditor?: EditorComponent,
 ) {
 	return baseEditor
 		? enhanceAtomicMarkerEditor(baseEditor, tui, keys, options)

@@ -4,7 +4,7 @@
 
 **Paste a screenshot into the [Pi coding agent](https://pi.dev) without pasting a filesystem path.**
 
-`pi-image-view` is a Pi extension that turns pasted, dragged, and typed image paths into a stable `[Image #N]` reference, sends the model a compact 480px PNG thumbnail instead of the full-size original, and keeps the reference clickable in conversation history for the life of the session and beyond.
+`pi-image-view` is a Pi extension that turns pasted, dragged, and typed image paths into a stable `[Image #N]` reference, sends the model an image with a 2000px maximum dimension, and makes the reference clickable both in the input editor (once prepared) and in conversation history for the life of the session and beyond.
 
 ```text
 # Before                                    # After
@@ -22,7 +22,7 @@ Install `pi-image-view` if you:
 
 - paste screenshots into Pi regularly and don't want temporary clipboard paths cluttering the prompt
 - want to scroll back through a long session and still click an image you sent an hour ago
-- are paying for image tokens on large screenshots and want a 480px thumbnail sent instead of a 2000px original
+- want clean, clickable draft markers without reducing model input to a terminal thumbnail
 - share or export session transcripts and don't want local `file://` paths reaching the provider
 - work inside tmux and want inline draft previews to survive the passthrough
 
@@ -42,14 +42,14 @@ pi -e npm:pi-image-view
 
 Paste an image with `Ctrl+V` (`Alt+V` on Windows and WSL). If Pi is already running, `/reload` picks up a fresh install.
 
-**Compatibility:** tested with Pi `0.84.3`. Pi supplies the core runtime packages declared as wildcard peers; private editor seams are feature-checked at runtime so unsupported atomic deletion falls back to Pi's normal editor behavior. Inline thumbnails additionally need a Kitty-graphics-capable terminal; everything else degrades to text.
+**Compatibility:** targets Pi 1.x. Local loading and editor rendering are checked against Pi `1.1.0`; real terminal clicking and both Zentui load orders remain manual acceptance gates. Pi supplies the runtime peers. Private atomic-editor seams are feature-checked; unsupported deletion falls back to normal editing. Without supported inline graphics, no gallery or fallback labels are displayed.
 
 ## Commands
 
 | Command | Effect |
 | --- | --- |
 | `/pi-image-view clear` | Drop images already in the session from **future** model requests. Non-destructive: history, links, and blobs are untouched. Resets on a new session or `/reload`. |
-| `/pi-image-view detail` | Send the **next** image batch at 1280px instead of 480px, for small text or dense diagrams. Reverts automatically afterward. |
+| `/pi-image-view detail` | Compatibility alias: images already use a 2000px maximum dimension by default. |
 
 ## Interaction
 
@@ -58,6 +58,7 @@ Paste an image with `Ctrl+V` (`Alt+V` on Windows and WSL). If Pi is already runn
 | Paste image | `Ctrl+V` / `Alt+V` | Inserts `[Image #N]` directly on macOS, Windows, WSL, and supported native Linux desktops. `N` increases across turns and resumes from the active session branch. No temporary path is ever displayed. |
 | Paste text | `Ctrl+V` / `Alt+V` | Unchanged — text pastes as text. |
 | Drag & drop a file | — | The dropped path is detected and replaced within ~240ms. |
+| Open a draft image | Terminal link modifier + click | Opens the persisted model image once ready; OSC 8 support is independent of inline graphics. |
 | Move across a marker | `←` / `→` | Jumps the whole `[Image #N]` marker, not character by character. |
 | Delete a marker | `Backspace` / `Delete` | Removes the whole marker in one undoable action. Removing the marker detaches the image. |
 
@@ -67,7 +68,7 @@ Paste an image with `Ctrl+V` (`Alt+V` on Windows and WSL). If Pi is already runn
 | --- | --- |
 | **Formats** | PNG, JPEG/JPG, GIF (first frame), WebP |
 | **Source size limit** | 50 MB; larger files are skipped |
-| **Model payload** | Best-effort 480px PNG thumbnail (1280px for one batch after `/pi-image-view detail`) |
+| **Model payload** | Best-effort 2000px maximum dimension, preserving aspect ratio; never enlarges smaller images. Pi may reduce dimensions further to fit its 4.5 MiB base64 limit. |
 | **Blob store** | `~/.pi/agent/image-view/blobs/<sha256>.<ext>` (honors `PI_CODING_AGENT_DIR`) |
 | **Path forms** | Unix absolute, `~/`, `./`, `../`, Windows drive (`C:\...`), UNC (`\\host\share\...`), and quoted paths with spaces. Shell escapes (`~/My\ Photo.png`) are resolved; `./` and `../` resolve against the active Pi cwd. |
 | **WSL** | Windows drive paths are translated to `/mnt/<drive>/...` |
@@ -78,13 +79,13 @@ Paste an image with `Ctrl+V` (`Alt+V` on Windows and WSL). If Pi is already runn
 
 1. Pi writes a pasted image to a temporary path — or, on macOS/Windows/WSL and supported native Linux desktops, `pi-image-view` reads the clipboard itself and skips this step.
 2. The extension loads the image and replaces the path in the editor with `[Image #N]`.
-3. On submit it builds a best-effort 480px PNG preview, sends that as the model image, and writes the same bytes to a content-addressed blob:
+3. Independently prepare the model image (up to 2000px) and, only for supported graphics terminals, a 480px PNG thumbnail. Persist the model image before decorating the draft marker with a display-only OSC 8 link:
 
    ```text
-   ~/.pi/agent/image-view/blobs/<sha256>.png
+   ~/.pi/agent/image-view/blobs/<sha256>.<ext>
    ```
 
-4. Session text stores a clickable `file://` link to that blob behind `[Image #N]`.
+4. Submission reuses the prepared model bytes. Editor text and model requests never contain OSC 8 sequences. Session text stores a clickable `file://` link to that blob behind `[Image #N]`.
 5. A `context` hook strips the link target before every model call, leaving the model `[Image #N]` plus the attachment.
 6. A display-only Markdown transformer keeps pre-release `image-view://` references rendering.
 
@@ -96,8 +97,8 @@ Resizing is best-effort and never drops an attachment:
 
 | Outcome | What gets sent and stored |
 | --- | --- |
-| Resize and PNG conversion succeed | 480px PNG (the normal path) |
-| Resize succeeds, PNG conversion fails | The resized image in its available format |
+| Model resize succeeds | Up to 2000px in Pi\'s chosen output format |
+| Terminal PNG conversion fails | Model input is unaffected; the unavailable thumbnail is hidden |
 | Resize fails | The source image, unchanged |
 
 The stored blob always contains whichever bytes were actually submitted.
@@ -109,7 +110,7 @@ The stored blob always contains whichever bytes were actually submitted.
 | macOS | Read directly via `osascript`; `[Image #N]` appears immediately | `pi-image-view` custom editor |
 | Windows | Read directly via PowerShell | `pi-image-view` custom editor |
 | WSL | Read directly via `powershell.exe` interop | `pi-image-view` custom editor |
-| Native Linux | Direct with Wayland `wl-paste`, or X11 `xclip`; text-only with X11 `xsel` | Custom editor only after asynchronous capability detection |
+| Native Linux | Direct with Wayland `wl-paste`, or X11 `xclip`; text-only with X11 `xsel` | Custom editor for draft links and atomic editing; direct clipboard reads fall back safely |
 
 Selection is automatic. Wayland is preferred when `WAYLAND_DISPLAY` is set; otherwise X11 requires `DISPLAY`. The extension accepts only PNG, JPEG, GIF, and WebP image targets, bounds each Linux command to 1.5 seconds, and limits image/text reads to 50 MiB/10 MiB. If a command, target, or read is unavailable, Pi's normal paste handler remains (or is invoked) so its temporary-path plus burst-scan fallback still works. `xsel` is deliberately text-only: its `-t` option is a selection retrieval timeout, not a MIME-target selector. There is no environment variable or wrapper to configure.
 
@@ -118,7 +119,7 @@ Selection is automatic. Wayland is preferred when `WAYLAND_DISPLAY` is set; othe
 Pure-text `[Image #N]` references work in every Pi-supported terminal.
 
 - **Clickable links** need OSC 8 support. On macOS use your terminal's normal link modifier, typically `Command`-click.
-- **Inline draft thumbnails** need Kitty 0.28+ (or another terminal implementing the Kitty graphics protocol). Other terminals get a text-only preview label.
+- **Inline draft thumbnails** need Kitty 0.28+ (or another terminal implementing the Kitty graphics protocol). Unsupported terminals show only the editor markers, with no gallery header, filename, dimensions, or attachment count. Herdr is not forced into graphics mode.
 - **tmux 3.3a+** additionally needs passthrough enabled:
 
   ```tmux
@@ -138,7 +139,7 @@ Review session data before sharing it.
 
 ## Blob lifecycle
 
-Automatic deletion is deliberately disabled. A Pi process can use a custom or temporary session directory, so scanning one directory is not sufficient evidence that a globally stored blob is unreferenced. Until cleanup can coordinate across every configured session root and every live process, preserving referenced history links takes priority over reclaiming disk space.
+Preparing a draft persists its model image before submission, so an unsent or deleted draft can leave an unused blob. Automatic deletion is deliberately disabled. A Pi process can use a custom or temporary session directory, so scanning one directory is not sufficient evidence that a globally stored blob is unreferenced. Until cleanup can coordinate across every configured session root and every live process, preserving referenced history links takes priority over reclaiming disk space.
 
 To reclaim space manually, delete files under `~/.pi/agent/image-view/blobs/`. Historical `[Image #N]` references remain as text; only the links stop resolving.
 
@@ -148,7 +149,7 @@ To reclaim space manually, delete files under `~/.pi/agent/image-view/blobs/`. H
 
 On native Linux, a path can still appear briefly when `wl-paste`/`xclip` is unavailable, when only text-capable `xsel` is installed, or when the direct clipboard read falls back. Pi then inserts its temporary path and image-view converts it within the ~240ms burst-scan window. A persistent path usually means the format is outside PNG/JPEG/GIF/WebP or the file exceeds 50 MB.
 
-### No inline thumbnail, just a text label
+### No inline thumbnail
 
 Your terminal does not implement the Kitty graphics protocol. References, links, and model attachments all still work — only the inline draft preview is unavailable.
 
@@ -156,9 +157,9 @@ Your terminal does not implement the Kitty graphics protocol. References, links,
 
 Add `set -g allow-passthrough all` to your tmux config and reload it. Requires tmux 3.3a or newer.
 
-### The whole gallery went text-only even though thumbnails usually work
+### A thumbnail is missing even though previews usually work
 
-One of the attached images is not a PNG, which happens when PNG conversion fails. Kitty's `f=100` transmission accepts PNG only, so the gallery falls back to text rather than emitting a blank block.
+Kitty\'s `f=100` requires PNG. If thumbnail conversion fails or the layout is too narrow, that unavailable preview is hidden rather than replaced with fallback text. Model attachments are independent.
 
 ### Images stop working after installing `pi-zentui`
 
@@ -170,30 +171,30 @@ Run `/pi-image-view clear` to drop the already-sent images from future requests.
 
 ### Small text in a screenshot is unreadable to the model
 
-Run `/pi-image-view detail`, then send the image. That batch goes out at 1280px.
+Images already use up to 2000px by default. Crop to the relevant region or send a clearer source; the terminal thumbnail does not determine model resolution.
 
 ## Compared with `pi-image-preview`
 
 `pi-image-view` is forked from `pi-image-preview` and keeps its core Kitty/tmux preview behavior.
 
-| Capability | `pi-image-preview` 0.1.5 | `pi-image-view` 0.2.0 |
+| Capability | `pi-image-preview` 0.1.5 | `pi-image-view` working tree |
 | --- | --- | --- |
 | Draft thumbnail | Yes | Yes |
-| Typical model payload | 480px preview | 480px preview |
+| Typical model payload | 480px preview | Up to 2000px; separate 480px terminal preview |
 | Editor text | Local image path | `[Image #N]` |
 | Sent-history reference | No stable clickable reference | Clickable `[Image #N]` |
 | Persistent local image | No dedicated history blob | SHA-256 content-addressed blob |
 | Model-visible local path | Path can remain in message text | Link target stripped before provider calls |
 | Duplicate attachment protection | No normalized reconciliation | Exact and Pi-normalized matching |
 | Long-session escape hatch | Rely on Pi compaction / new session | Non-destructive `/pi-image-view clear` |
-| Detail escape hatch | None | One-shot `/pi-image-view detail` at 1280px |
+| Draft image link | No | Display-only OSC 8 link to prepared model image |
 | Automatic blob deletion | Not applicable | Disabled for safety |
 
 Both extensions still represent N images as N `ImageContent` blocks until Pi compacts the session or you clear context. A broader comparison against `pi-paster` and `pi-screenshots-picker` is in [docs/research/pi-image-plugin-comparison.md](docs/research/pi-image-plugin-comparison.md).
 
 ## Performance
 
-A local benchmark used production 480px PNG payloads from five UI screenshots (118–157 KB each), isolated Pi sessions, `medium` thinking, and the prompt `Reply with exactly OK`. Each cell ran once cold and once warm; the table shows the warm round.
+The following **historical 0.3.x benchmark** used production 480px PNG payloads; it does not measure the new 2000px model policy. It used from five UI screenshots (118–157 KB each), isolated Pi sessions, `medium` thinking, and the prompt `Reply with exactly OK`. Each cell ran once cold and once warm; the table shows the warm round.
 
 | Model | 0 images | 10 images | 20 images | 40 images |
 | --- | ---: | ---: | ---: | ---: |
@@ -208,9 +209,9 @@ A representative source image went from 2114×1040 / 867,917 bytes to 480×236 /
 ## Development
 
 ```bash
-npm install
-npm test        # vitest
-pi -e .         # load the working tree into a Pi run
+with-env npm ci --ignore-scripts
+with-env npm test        # vitest
+with-env pi -e .         # load the working tree into a Pi run
 ```
 
 `peerDependencies` are provided by the Pi runtime through jiti and must not be installed locally — see the note in `.npmrc`.
